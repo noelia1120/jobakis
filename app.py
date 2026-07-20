@@ -25,17 +25,17 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-# CORRECCIÓN DE VISIBILIDAD: Oculta menús nativos pero asegura el renderizado del contenedor principal
+# CORRECCIÓN DE VISIBILIDAD: Oculta menús y logos nativos sin romper el contenedor principal
 st.markdown("""
 <style>
-    /* 1. Ocultar la barra superior, el menú de hamburguesa y el pie de página nativo */
+    /* Ocultar elementos nativos de Streamlit */
     #MainMenu { display: none !important; }
     footer { display: none !important; }
     header { display: none !important; }
     .stDeployButton { display: none !important; }
     section[data-testid="stSidebar"] { display: none !important; }
     
-    /* 2. Forzar que el contenedor principal sea visible siempre y no se rompa */
+    /* Asegurar que el contenedor de la aplicación NUNCA se oculte */
     .block-container { 
         padding-top: 2rem !important; 
         max-width: 680px !important; 
@@ -45,7 +45,7 @@ st.markdown("""
     
     :root { --jb-blue:#0A4DA1; --jb-orange:#F5622E; }
     
-    /* 3. Estilos de los componentes visuales personalizados */
+    /* Estilos estéticos personalizados */
     .jb-btn {
         display: inline-block;
         background: linear-gradient(135deg, #F5622E 0%, #d94f24 100%);
@@ -248,5 +248,36 @@ def create_checkout(lead_id, name, email, score, summary, full_json):
     app_url = get_app_url()
     meta = pack_metadata(name, email, score, summary, full_json)
     meta["lead_id"] = lead_id[:490]
-    sess = stripe.checkout.Session.create(
-        payment
+    
+    # Línea blindada contra rupturas de sintaxis (Un solo bloque compacto sin saltos internos)
+    sess = stripe.checkout.Session.create(payment_method_types=["card"], line_items=[{"price_data": {"currency": "mxn", "unit_amount": PRICE_MXN_CENTAVOS, "product_data": {"name": "Reporte CV Completo — Jobakis", "description": "Palabras clave, errores y 3 consejos ATS"}}, "quantity": 1}], mode="payment", metadata=meta, success_url=app_url+"?session_id={CHECKOUT_SESSION_ID}", cancel_url=app_url)
+    return sess.url
+
+
+# ─── Sistema de Enrutamiento (Routing) ────────────────────────────────────────
+q_session_id = st.query_params.get("session_id","")
+if q_session_id and "step" not in st.session_state:
+    try:
+        sess = stripe.checkout.Session.retrieve(q_session_id)
+        if sess.payment_status == "paid":
+            lead_data = unpack_metadata(dict(sess.metadata))
+            if lead_data:
+                _mark_paid_db(sess.metadata.get("lead_id",""))
+                st.session_state["step"] = "paid_result"
+                st.session_state["lead_data"] = lead_data
+    except Exception:
+        pass
+
+if "step" not in st.session_state:
+    st.session_state["step"] = "upload"
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# CONTROLADOR DE PASOS PRINCIPALES
+# ══════════════════════════════════════════════════════════════════════════════
+
+if st.session_state["step"] == "upload":
+    st.markdown("""
+    <div style="text-align:center;padding:.5rem 0 1.5rem 0;">
+      <div style="font-size:2.4rem;margin-bottom:.4rem;">🎯</div>
+      <h1 style="font-size:1.65rem;font-weight:800;color:#0D1B
