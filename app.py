@@ -210,4 +210,210 @@ def unpack_metadata(meta):
     except Exception:
         return None
 
-def create_checkout(lead_id, name, email, score, summary,
+def create_checkout(lead_id, name, email, score, summary, full_json):
+    if not stripe.api_key: 
+        return None
+    app_url = get_app_url()
+    meta = pack_metadata(name, email, score, summary, full_json)
+    meta["lead_id"] = lead_id[:490]
+    
+    sess = stripe.checkout.Session.create(payment_method_types=["card"], line_items=[{"price_data": {"currency": "mxn", "unit_amount": PRICE_MXN_CENTAVOS, "product_data": {"name": "Reporte CV Completo — Jobakis", "description": "Palabras clave, errores y 3 consejos ATS"}}, "quantity": 1}], mode="payment", metadata=meta, success_url=app_url+"?session_id={CHECKOUT_SESSION_ID}", cancel_url=app_url)
+    return sess.url
+
+
+# ─── Sistema de Enrutamiento (Routing) ────────────────────────────────────────
+q_session_id = st.query_params.get("session_id","")
+if q_session_id and "step" not in st.session_state:
+    try:
+        sess = stripe.checkout.Session.retrieve(q_session_id)
+        if sess.payment_status == "paid":
+            lead_data = unpack_metadata(dict(sess.metadata))
+            if lead_data:
+                _mark_paid_db(sess.metadata.get("lead_id",""))
+                st.session_state["step"] = "paid_result"
+                st.session_state["lead_data"] = lead_data
+    except Exception:
+        pass
+
+if "step" not in st.session_state:
+    st.session_state["step"] = "upload"
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# CONTROLADOR DE PASOS PRINCIPALES
+# ══════════════════════════════════════════════════════════════════════════════
+
+if st.session_state["step"] == "upload":
+    html_upload = (
+        '<div style="text-align:center;padding:.5rem 0 1.5rem 0;">'
+        '<div style="font-size:2.4rem;margin-bottom:.4rem;">🎯</div>'
+        '<h1 style="font-size:1.65rem;font-weight:800;color:#0D1B3E;margin:0 0 .4rem 0;">Analiza tu CV con IA — Gratis</h1>'
+        '<p style="color:#6B7280;font-size:.95rem;margin:0;">Descubre tu Score ATS en segundos.</p>'
+        '</div>'
+    )
+    st.markdown(html_upload, unsafe_allow_html=True)
+
+    with st.form("lead_form"):
+        col1, col2 = st.columns(2)
+        with col1: 
+            name = st.text_input("Nombre completo *", placeholder="Ej. Ana García")
+        with col2: 
+            email = st.text_input("Correo electrónico *", placeholder="ana@correo.com")
+            
+        uploaded = st.file_uploader("Sube tu CV (PDF o Word) *", type=["pdf","docx"])
+        submitted = st.form_submit_button("🔍 Obtener mi Score gratuito →", type="primary", use_container_width=True)
+
+    if submitted:
+        errors = []
+        if not name.strip(): 
+            errors.append("El nombre es obligatorio.")
+        if not email.strip() or "@" not in email: 
+            errors.append("Ingresa un correo válido.")
+        if not uploaded: 
+            errors.append("Sube tu CV en PDF o Word.")
+            
+        for e in errors: 
+            st.error(e)
+            
+        if not errors:
+            with st.spinner("Extrayendo texto del CV…"):
+                cv_text = extract_text(uploaded)
+            if not cv_text.strip():
+                st.error("No se pudo leer el CV. Asegúrate de que el PDF no sea una imagen escaneada.")
+            else:
+                with st.spinner("La IA está analizando tu perfil… (~15 seg)"):
+                    try: 
+                        result = analyze_cv(cv_text)
+                    except Exception as ex: 
+                        st.error(f"Error al analizar: {ex}")
+                        st.stop()
+                        
+                lead_id = str(uuid.uuid4())
+                _save_lead_db(lead_id, name.strip(), email.strip(), result.get("score",0), result.get("summary",""), result)
+                
+                st.session_state["step"] = "free_result"
+                st.session_state["lead_id"] = lead_id
+                st.session_state["lead_data"] = {
+                    "name": name.strip(),
+                    "email": email.strip(),
+                    "score": result.get("score",0),
+                    "summary": result.get("summary",""),
+                    "full_json": result
+                }
+                st.rerun()
+
+elif st.session_state["step"] == "free_result":
+    lead = st.session_state["lead_data"]
+    score = lead["score"]
+    label = lead["full_json"].get("score_label","")
+    summary = lead["summary"]
+    lead_id = st.session_state.get("lead_id", str(uuid.uuid4()))
+
+    st.markdown('<div style="text-align:center;margin-bottom:.5rem;"><p style="color:#6B7280;font-size:.9rem;margin:0;">Hola <strong>' + lead["name"].split()[0] + '</strong>, aquí está tu análisis ATS:</p></div>', unsafe_allow_html=True)
+
+    col_left, col_right = st.columns([1,1.6], gap="medium")
+    with col_left:
+        st.plotly_chart(score_donut(score, label), use_container_width=False, config={"displayModeBar":False})
+        st.markdown('<p class="score-label">' + label + '</p><p style="text-align:center;color:#6B7280;font-size:.8rem;margin-top:.1rem;">Score ATS</p>', unsafe_allow_html=True)
+    with col_right:
+        st.markdown('<div style="padding:.4rem 0;"><h3 style="font-size:1.05rem;font-weight:700;color:#0D1B3E;margin:0 0 .5rem 0;">Primera impresión de tu CV</h3><p style="color:#374151;font-size:.93rem;line-height:1.55;">' + summary + '</p></div>', unsafe_allow_html=True)
+
+    st.markdown("---")
+    
+    html_locked = (
+        '<div class="locked-box"><div style="font-size:1.8rem;margin-bottom:.4rem;">🔒</div>'
+        '<h3 style="font-size:1.1rem;font-weight:800;color:#0D1B3E;margin:0 0 .5rem 0;">¿Quieres saber exactamente qué errores corregir para subir tu score?</h3>'
+        '<p style="color:#6B7280;font-size:.88rem;margin:.4rem 0 0 0;">Reporte completo: palabras clave · errores de formato · 3 consejos ATS</p></div>'
+    )
+    st.markdown(html_locked, unsafe_allow_html=True)
+
+    if not stripe.api_key:
+        st.warning("Stripe no configurado. Agrega STRIPE_SECRET_KEY en los secrets.")
+    else:
+        ck = f"checkout_url_{lead_id}"
+        if ck not in st.session_state:
+            with st.spinner("Preparando pago seguro…"):
+                try:
+                    url = create_checkout(lead_id, lead["name"], lead["email"], score, summary, lead["full_json"])
+                    st.session_state[ck] = url
+                except Exception as ex: 
+                    st.error(f"Error Stripe: {ex}")
+                    url = None
+        else:
+            url = st.session_state[ck]
+            
+        if url:
+            html_pay = (
+                '<div style="text-align:center;padding:.5rem 0 1rem 0;">'
+                '<div style="font-size:2.2rem;font-weight:900;color:#0D1B3E;margin-bottom:.9rem;">$49 <span style="font-size:1rem;font-weight:500;">MXN</span></div>'
+                '<a href="' + url + '" target="_blank" rel="noopener noreferrer" class="jb-btn">Desbloquear reporte completo →</a>'
+                '<div style="font-size:.78rem;color:#9CA3AF;margin-top:.8rem;">🔒 Pago seguro con Stripe</div></div>'
+            )
+            st.markdown(html_pay, unsafe_allow_html=True)
+
+    if st.button("← Analizar otro CV", use_container_width=True):
+        for k in list(st.session_state.keys()): 
+            del st.session_state[k]
+        st.query_params.clear()
+        st.rerun()
+
+elif st.session_state["step"] == "paid_result":
+    lead = st.session_state["lead_data"]
+    result = lead["full_json"]
+    score = lead["score"]
+    label = result.get("score_label","")
+
+    html_success = (
+        '<div style="text-align:center;margin-bottom:1.2rem;">'
+        '<div style="font-size:1.8rem;margin-bottom:.3rem;">🎉</div>'
+        '<h2 style="font-size:1.4rem;font-weight:800;color:#0D1B3E;margin:0 0 .2rem 0;">¡Pago confirmado! Tu reporte completo</h2>'
+        '<p style="color:#6B7280;font-size:.88rem;margin:0;">Guardado para ' + lead["email"] + '</p></div>'
+    )
+    st.markdown(html_success, unsafe_allow_html=True)
+
+    col_left, col_right = st.columns([1,1.6], gap="medium")
+    with col_left:
+        st.plotly_chart(score_donut(score, label), use_container_width=False, config={"displayModeBar":False})
+        st.markdown('<p class="score-label">' + label + '</p>', unsafe_allow_html=True)
+    with col_right:
+        st.markdown('<p style="color:#374151;font-size:.93rem;line-height:1.55;">' + lead["summary"] + '</p>', unsafe_allow_html=True)
+
+    st.markdown("---")
+    st.markdown("#### 🔑 Palabras clave")
+    missing = result.get("keywords_missing",[])
+    found = result.get("keywords_found",[])
+    
+    if missing:
+        st.markdown("**Faltantes en tu CV**")
+        st.markdown(" ".join(f'<span class="kw-missing">✗ {k}</span>' for k in missing), unsafe_allow_html=True)
+    if found:
+        st.markdown("**Detectadas ✓**")
+        st.markdown(" ".join(f'<span class="kw-found">✓ {k}</span>' for k in found), unsafe_allow_html=True)
+
+    issues = result.get("format_issues",[])
+    if issues:
+        st.markdown("#### ⚠️ Errores de formato")
+        for issue in issues: 
+            st.markdown(f"- {issue}")
+
+    st.markdown("#### ✏️ Consejos con verbos de acción")
+    for tip in result.get("tips",[]):
+        html_tip = (
+            '<div class="tip-card"><div style="margin-bottom:.3rem;">'
+            '<span class="tip-verb">' + tip.get("action_verb","") + '</span><strong>' + tip.get("title","") + '</strong></div>'
+            '<div style="font-size:.9rem;color:#374151;">' + tip.get("description","") + '</div></div>'
+        )
+        st.markdown(html_tip, unsafe_allow_html=True)
+
+    html_footer = (
+        '<div style="background:#EFF5FF;border-radius:10px;padding:1rem 1.2rem;margin-top:1rem;text-align:center;">'
+        '<div style="font-size:.9rem;color:#0D1B3E;font-weight:600;">¿Listo para aplicar?</div>'
+        '<div style="font-size:.85rem;color:#6B7280;margin-top:.3rem;">Encuentra vacantes en <a href="https://www.jobakis.co" target="_blank" style="color:#0A4DA1;font-weight:600;">jobakis.co</a></div></div>'
+    )
+    st.markdown(html_footer, unsafe_allow_html=True)
+
+    if st.button("🔄 Analizar otro CV", use_container_width=True):
+        for k in list(st.session_state.keys()): 
+            del st.session_state[k]
+        st.query_params.clear()
+        st.rerun()
