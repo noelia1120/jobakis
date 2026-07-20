@@ -131,33 +131,62 @@ def extract_text(file) -> str:
         return "\n".join(p.text for p in doc.paragraphs)
     return ""
 
-# Agregamos caché para que análisis idénticos no saturen la app ni cobren API extra
 @st.cache_data(ttl=600)
 def analyze_cv(cv_text: str) -> dict:
     client = genai.Client(api_key=get_gemini_key())
-    prompt = f"""Eres un experto en ATS y reclutamiento en México.
-Analiza el siguiente CV. Devuelve SOLO un JSON puro (sin markdown):
-{{
-  "score": <0-100>,
-  "score_label": "<Débil|Regular|Bueno|Excelente>",
-  "summary": "<máximo 2 oraciones>",
-  "keywords_found": ["kw1","kw2","kw3","kw4","kw5"],
-  "keywords_missing": ["kw1","kw2","kw3","kw4","kw5","kw6"],
-  "tips": [
-    {{"title":"<título>","action_verb":"<verbo>","description":"<consejo 1-2 líneas>"}},
-    {{"title":"...","action_verb":"...","description":"..."}},
-    {{"title":"...","action_verb":"...","description":"..."}}
-  ],
-  "format_issues": ["<problema 1>","<problema 2>","<problema 3>"]
-}}
-Score: 80-100=Excelente, 60-79=Bueno, 40-59=Regular, 0-39=Débil
-CV:\n{cv_text[:3500]}"""
+    
+    # Prompt reestructurado de manera segura sin comillas triples conflictivas dentro de variables
+    prompt = (
+        "Eres un experto en ATS y reclutamiento en Mexico.\n"
+        "Analiza el siguiente CV. Devuelve SOLO un JSON puro (sin markdown, sin bloques de codigo):\n"
+        "{\n"
+        '  "score": 0,\n'
+        '  "score_label": "Debil o Regular o Bueno o Excelente",\n'
+        '  "summary": "resumen en maximo 2 oraciones",\n'
+        '  "keywords_found": ["kw1", "kw2"],\n'
+        '  "keywords_missing": ["kw1", "kw2"],\n'
+        '  "tips": [\n'
+        '    {"title": "titulo", "action_verb": "verbo", "description": "consejo 1-2 lineas"}\n'
+        '  ],\n'
+        '  "format_issues": ["problema 1"]\n'
+        "}\n\n"
+        f"CV Texto:\n{cv_text[:3500]}"
+    )
     
     resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
     raw = resp.text.strip()
     
-    # Limpieza segura para extraer el bloque JSON sin conflictos de comillas invertidas
-    if "```json" in raw:
-        raw = raw.split("```json")[1].split("```")[0].strip()
-    elif "```" in raw:
-        raw = raw.split("
+    # Limpieza alternativa súper tolerante por si acaso regresan marcas residuales
+    for block in ["```json", "```JSON", "```"]:
+        if block in raw:
+            try:
+                raw = raw.split(block)[1].split("```")[0].strip()
+            except Exception:
+                pass
+                
+    return json.loads(raw)
+
+def score_donut(score: int, score_label: str) -> go.Figure:
+    color_map = {"Excelente":"#0A4DA1","Bueno":"#27AE60","Regular":"#E67E22","Débil":"#C0392B"}
+    c = color_map.get(score_label, "#0A4DA1")
+    fig = go.Figure(data=[go.Pie(
+        values=[score, 100-score], hole=0.72,
+        marker=dict(colors=[c,"#E8EEF9"], line=dict(width=0)),
+        textinfo="none", hoverinfo="none", sort=False)])
+    fig.update_layout(showlegend=False, margin=dict(t=10,b=10,l=10,r=10), width=200, height=200,
+        annotations=[dict(text=f"<b>{score}</b><br><span style='font-size:10px'>/100</span>",
+                          x=0.5,y=0.5,font_size=26,showarrow=False,font=dict(color=c))])
+    return fig
+
+_CHUNK = 490
+
+def pack_metadata(name, email, score, summary, full_json):
+    js = json.dumps(full_json, ensure_ascii=False)
+    chunks = [js[i:i+_CHUNK] for i in range(0, len(js), _CHUNK)][:15]
+    meta = {"name":name[:490],"email":email[:490],"score":str(score),
+            "summary":summary[:490],"total_chunks":str(len(chunks))}
+    for i,c in enumerate(chunks): meta[f"a{i}"] = c
+    return meta
+
+def unpack_metadata(meta):
+    try:
