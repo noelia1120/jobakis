@@ -25,31 +25,38 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-# Inyección de CSS para ocultar los widgets y el menú flotante de Streamlit
+# Inyección de CSS Limpia y Segura (Evita ocultar el contenido principal por error)
 st.markdown("""
 <style>
-    /* 1. Ocultar menús nativos principales, barra superior y sidebar */
-    section[data-testid="stSidebar"]  { display:none !important; }
-    #MainMenu                          { display:none !important; }
-    footer                               { display:none !important; }
-    header[data-testid="stHeader"]     { display:none !important; }
+    /* Ocultar elementos nativos molestos sin romper la app */
+    [data-testid="stSidebar"] { display: none !important; }
+    #MainMenu { display: none !important; }
+    footer { display: none !important; }
+    header { display: none !important; }
+    .stDeployButton { display: none !important; }
     
-    /* 2. Ajuste del contenedor principal de la aplicación */
-    .block-container { padding-top:1.5rem !important; max-width:680px !important; }
+    /* Contenedor principal visible y bien formateado */
+    .block-container { 
+        padding-top: 2rem !important; 
+        max-width: 680px !important; 
+        display: block !important; 
+        visibility: visible !important;
+    }
+    
     :root { --jb-blue:#0A4DA1; --jb-orange:#F5622E; }
     
-    /* 3. Estilos de la interfaz de Jobakis */
+    /* Estilos estéticos de la interfaz */
     .jb-btn {
-        display:inline-block;
-        background:linear-gradient(135deg,#F5622E 0%,#d94f24 100%);
-        color:#fff !important; font-weight:700; font-size:1.05rem;
-        padding:.85rem 2.2rem; border-radius:10px;
-        text-decoration:none !important;
-        box-shadow:0 4px 15px rgba(245,98,46,.35);
+        display: inline-block;
+        background: linear-gradient(135deg,#F5622E 0%,#d94f24 100%);
+        color: #fff !important; font-weight: 700; font-size: 1.05rem;
+        padding: .85rem 2.2rem; border-radius: 10px;
+        text-decoration: none !important;
+        box-shadow: 0 4px 15px rgba(245,98,46,.35);
     }
     .locked-box {
-        background:#F8FAFF; border:2px dashed #C7D9F5;
-        border-radius:12px; padding:1.4rem 1.6rem; margin:1.2rem 0; text-align:center;
+        background: #F8FAFF; border: 2px dashed #C7D9F5;
+        border-radius: 12px; padding: 1.4rem 1.6rem; margin: 1.2rem 0; text-align: center;
     }
     .kw-missing { background:#FDECEA;color:#C0392B;padding:3px 10px;border-radius:20px;
                   font-size:.82rem;display:inline-block;margin:3px;font-weight:600; }
@@ -60,21 +67,6 @@ st.markdown("""
     .tip-verb   { background:#0A4DA1;color:#fff;font-size:.75rem;font-weight:700;
                   padding:2px 8px;border-radius:6px;margin-right:8px; }
     .score-label{ font-size:1rem;font-weight:700;color:#0D1B3E;text-align:center; }
-
-    /* 4. EL CORTE DEFINITIVO: Elimina por completo los botones flotantes inferiores de Streamlit y widgets de desarrollo */
-    #ConnectionStatus, 
-    [data-testid="stStatusWidget"], 
-    .stDeployButton, 
-    div[class*="stAppDeployButton"],
-    iframe[src*="identity"],
-    div[data-testid="stToolbar"],
-    div[class*="stViewerBadge"],
-    footer a {
-        display: none !important;
-        opacity: 0 !important;
-        visibility: hidden !important;
-        pointer-events: none !important;
-    }
 </style>
 """, unsafe_allow_html=True)
 
@@ -215,3 +207,6 @@ _CHUNK = 490
 
 def pack_metadata(name, email, score, summary, full_json):
     js = json.dumps(full_json, ensure_ascii=False)
+    chunks = [js[i:i+_CHUNK] for i in range(0, len(js), _CHUNK)][:15]
+    meta = {"name": name[:490], "email": email[:490], "score": str(score), "summary": summary[:490], "total_chunks": str(len(chunks))}
+    for i, c in enumerate(chunks):
