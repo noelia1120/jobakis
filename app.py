@@ -215,9 +215,3 @@ _CHUNK = 490
 
 def pack_metadata(name, email, score, summary, full_json):
     js = json.dumps(full_json, ensure_ascii=False)
-    chunks = [js[i:i+_CHUNK] for i in range(0, len(js), _CHUNK)][:15]
-    meta = {
-        "name": name[:490],
-        "email": email[:490],
-        "score": str(score),
-        "summary":
