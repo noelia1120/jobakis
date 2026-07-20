@@ -14,7 +14,7 @@ try:
 except ImportError:
     PSYCOPG2_AVAILABLE = False
 
-# ─── Config ───────────────────────────────────────────────────────────────────
+# ─── Configuración Inicial ────────────────────────────────────────────────────
 stripe.api_key = st.secrets.get("STRIPE_SECRET_KEY", os.environ.get("STRIPE_SECRET_KEY", ""))
 PRICE_MXN_CENTAVOS = 4900
 
@@ -25,6 +25,7 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
+# Inyección de CSS para ocultar los widgets y el menú flotante de Streamlit
 st.markdown("""
 <style>
     /* 1. Ocultar menús nativos principales, barra superior y sidebar */
@@ -78,7 +79,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 
-# ─── DB (opcional) ────────────────────────────────────────────────────────────
+# ─── Base de Datos ────────────────────────────────────────────────────────────
 DB_AVAILABLE = False
 
 def _try_init_db():
@@ -91,11 +92,20 @@ def _try_init_db():
     try:
         conn = psycopg2.connect(db_url, connect_timeout=3)
         with conn.cursor() as cur:
-            cur.execute("""CREATE TABLE IF NOT EXISTS cv_leads (
-                id TEXT PRIMARY KEY, name TEXT, email TEXT, score INTEGER,
-                summary TEXT, full_json TEXT, paid BOOLEAN DEFAULT FALSE,
-                created_at TIMESTAMP DEFAULT NOW())""")
-        conn.commit(); conn.close()
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS cv_leads (
+                    id TEXT PRIMARY KEY, 
+                    name TEXT, 
+                    email TEXT, 
+                    score INTEGER,
+                    summary TEXT, 
+                    full_json TEXT, 
+                    paid BOOLEAN DEFAULT FALSE,
+                    created_at TIMESTAMP DEFAULT NOW()
+                )
+            """)
+        conn.commit()
+        conn.close()
         DB_AVAILABLE = True
     except Exception:
         DB_AVAILABLE = False
@@ -103,31 +113,36 @@ def _try_init_db():
 _try_init_db()
 
 def _save_lead_db(lead_id, name, email, score, summary, full_json):
-    if not DB_AVAILABLE or not PSYCOPG2_AVAILABLE: return
+    if not DB_AVAILABLE or not PSYCOPG2_AVAILABLE: 
+        return
     try:
         db_url = st.secrets.get("DATABASE_URL", os.environ.get("DATABASE_URL", ""))
         conn = psycopg2.connect(db_url, connect_timeout=3)
         with conn.cursor() as cur:
             cur.execute(
-                "INSERT INTO cv_leads (id,name,email,score,summary,full_json) VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING",
-                (lead_id, name, email, score, summary, json.dumps(full_json)))
-        conn.commit(); conn.close()
+                "INSERT INTO cv_leads (id, name, email, score, summary, full_json) VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
+                (lead_id, name, email, score, summary, json.dumps(full_json))
+            )
+        conn.commit()
+        conn.close()
     except Exception:
         pass
 
 def _mark_paid_db(lead_id):
-    if not DB_AVAILABLE or not PSYCOPG2_AVAILABLE: return
+    if not DB_AVAILABLE or not PSYCOPG2_AVAILABLE: 
+        return
     try:
         db_url = st.secrets.get("DATABASE_URL", os.environ.get("DATABASE_URL", ""))
         conn = psycopg2.connect(db_url, connect_timeout=3)
         with conn.cursor() as cur:
             cur.execute("UPDATE cv_leads SET paid=TRUE WHERE id=%s", (lead_id,))
-        conn.commit(); conn.close()
+        conn.commit()
+        conn.close()
     except Exception:
         pass
 
 
-# ─── Helpers ──────────────────────────────────────────────────────────────────
+# ─── Funciones Auxiliares ─────────────────────────────────────────────────────
 
 def get_app_url() -> str:
     url = st.secrets.get("APP_URL", os.environ.get("APP_URL", "")).strip().rstrip("/")
@@ -201,63 +216,8 @@ _CHUNK = 490
 def pack_metadata(name, email, score, summary, full_json):
     js = json.dumps(full_json, ensure_ascii=False)
     chunks = [js[i:i+_CHUNK] for i in range(0, len(js), _CHUNK)][:15]
-    meta = {"name":name[:490],"email":email[:490],"score":str(score),
-            "summary":summary[:490],"total_chunks":str(len(chunks))}
-    for i,c in enumerate(chunks): meta[f"a{i}"] = c
-    return meta
-
-def unpack_metadata(meta):
-    try:
-        total = int(meta.get("total_chunks","0"))
-        js = "".join(meta.get(f"a{i}","") for i in range(total))
-        fj = json.loads(js)
-        return {"name":meta.get("name",""),"email":meta.get("email",""),
-                "score":int(meta.get("score","0")),"summary":meta.get("summary",""),"full_json":fj}
-    except Exception:
-        return None
-
-def create_checkout(lead_id, name, email, score, summary, full_json):
-    if not stripe.api_key: return None
-    app_url = get_app_url()
-    meta = pack_metadata(name, email, score, summary, full_json)
-    meta["lead_id"] = lead_id[:490]
-    sess = stripe.checkout.Session.create(
-        payment_method_types=["card"],
-        line_items=[{"price_data":{"currency":"mxn","unit_amount":PRICE_MXN_CENTAVOS,
-            "product_data":{"name":"Reporte CV Completo — Jobakis","description":"Palabras clave, errores y 3 consejos ATS"}},
-            "quantity":1}],
-        mode="payment", metadata=meta,
-        success_url=app_url+"?session_id={CHECKOUT_SESSION_ID}",
-        cancel_url=app_url)
-    return sess.url
-
-
-# ─── Routing ──────────────────────────────────────────────────────────────────
-q_session_id = st.query_params.get("session_id","")
-if q_session_id and "step" not in st.session_state:
-    try:
-        sess = stripe.checkout.Session.retrieve(q_session_id)
-        if sess.payment_status == "paid":
-            lead_data = unpack_metadata(dict(sess.metadata))
-            if lead_data:
-                _mark_paid_db(sess.metadata.get("lead_id",""))
-                st.session_state["step"] = "paid_result"
-                st.session_state["lead_data"] = lead_data
-    except Exception:
-        pass
-if "step" not in st.session_state:
-    st.session_state["step"] = "upload"
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# PASO 1 — UPLOAD
-# ══════════════════════════════════════════════════════════════════════════════
-if st.session_state["step"] == "upload":
-    st.markdown("""
-    <div style="text-align:center;padding:.5rem 0 1.5rem 0;">
-      <div style="font-size:2.4rem;margin-bottom:.4rem;">🎯</div>
-      <h1 style="font-size:1.65rem;font-weight:800;color:#0D1B3E;margin:0 0 .4rem 0;">Analiza tu CV con IA — Gratis</h1>
-      <p style="color:#6B7280;font-size:.95rem;margin:0;">Descubre tu Score ATS en segundos.</p>
-    </div>""", unsafe_allow_html=True)
-
-    with st.form("lead_
+    meta = {
+        "name": name[:490],
+        "email": email[:490],
+        "score": str(score),
+        "summary":
