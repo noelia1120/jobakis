@@ -25,58 +25,26 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-# CORRECCIÓN DE VISIBILIDAD: Oculta menús y logos nativos sin romper el contenedor principal
-st.markdown("""
-<style>
-    /* Ocultar elementos nativos de Streamlit */
-    #MainMenu { display: none !important; }
-    footer { display: none !important; }
-    header { display: none !important; }
-    .stDeployButton { display: none !important; }
-    section[data-testid="stSidebar"] { display: none !important; }
-    
-    /* Asegurar que el contenedor de la aplicación NUNCA se oculte */
-    .block-container { 
-        padding-top: 2rem !important; 
-        max-width: 680px !important; 
-        display: block !important; 
-        visibility: visible !important;
-    }
-    
-    :root { --jb-blue:#0A4DA1; --jb-orange:#F5622E; }
-    
-    /* Estilos estéticos personalizados */
-    .jb-btn {
-        display: inline-block;
-        background: linear-gradient(135deg, #F5622E 0%, #d94f24 100%);
-        color: #fff !important; font-weight: 700; font-size: 1.05rem;
-        padding: .85rem 2.2rem; border-radius: 10px;
-        text-decoration: none !important;
-        box-shadow: 0 4px 15px rgba(245,98,46,.35);
-    }
-    .locked-box {
-        background: #F8FAFF; border: 2px dashed #C7D9F5;
-        border-radius: 12px; padding: 1.4rem 1.6rem; margin: 1.2rem 0; text-align: center;
-    }
-    .kw-missing { 
-        background: #FDECEA; color: #C0392B; padding: 3px 10px; border-radius: 20px;
-        font-size: .82rem; display: inline-block; margin: 3px; font-weight: 600; 
-    }
-    .kw-found { 
-        background: #E8F5E9; color: #1A8C3A; padding: 3px 10px; border-radius: 20px;
-        font-size: .82rem; display: inline-block; margin: 3px; font-weight: 600; 
-    }
-    .tip-card { 
-        background: #F8FAFF; border-left: 4px solid #0A4DA1; border-radius: 8px;
-        padding: .9rem 1rem; margin-bottom: .7rem; 
-    }
-    .tip-verb { 
-        background: #0A4DA1; color: #fff; font-size: .75rem; font-weight: 700;
-        padding: 2px 8px; border-radius: 6px; margin-right: 8px; 
-    }
-    .score-label { font-size: 1rem; font-weight: 700; color: #0D1B3E; text-align: center; }
-</style>
-""", unsafe_allow_html=True)
+# CORRECCIÓN DE VISIBILIDAD: Oculta menús y logos nativos sin usar comillas triples complejas
+css_code = (
+    "<style>"
+    "#MainMenu { display: none !important; }"
+    "footer { display: none !important; }"
+    "header { display: none !important; }"
+    ".stDeployButton { display: none !important; }"
+    'section[data-testid="stSidebar"] { display: none !important; }'
+    ".block-container { padding-top: 2rem !important; max-width: 680px !important; display: block !important; visibility: visible !important; }"
+    ":root { --jb-blue:#0A4DA1; --jb-orange:#F5622E; }"
+    ".jb-btn { display: inline-block; background: linear-gradient(135deg, #F5622E 0%, #d94f24 100%); color: #fff !important; font-weight: 700; font-size: 1.05rem; padding: .85rem 2.2rem; border-radius: 10px; text-decoration: none !important; box-shadow: 0 4px 15px rgba(245,98,46,.35); }"
+    ".locked-box { background: #F8FAFF; border: 2px dashed #C7D9F5; border-radius: 12px; padding: 1.4rem 1.6rem; margin: 1.2rem 0; text-align: center; }"
+    ".kw-missing { background: #FDECEA; color: #C0392B; padding: 3px 10px; border-radius: 20px; font-size: .82rem; display: inline-block; margin: 3px; font-weight: 600; }"
+    ".kw-found { background: #E8F5E9; color: #1A8C3A; padding: 3px 10px; border-radius: 20px; font-size: .82rem; display: inline-block; margin: 3px; font-weight: 600; }"
+    ".tip-card { background: #F8FAFF; border-left: 4px solid #0A4DA1; border-radius: 8px; padding: .9rem 1rem; margin-bottom: .7rem; }"
+    ".tip-verb { background: #0A4DA1; color: #fff; font-size: .75rem; font-weight: 700; padding: 2px 8px; border-radius: 6px; margin-right: 8px; }"
+    ".score-label { font-size: 1rem; font-weight: 700; color: #0D1B3E; text-align: center; }"
+    "</style>"
+)
+st.markdown(css_code, unsafe_allow_html=True)
 
 
 # ─── Base de Datos ────────────────────────────────────────────────────────────
@@ -242,42 +210,4 @@ def unpack_metadata(meta):
     except Exception:
         return None
 
-def create_checkout(lead_id, name, email, score, summary, full_json):
-    if not stripe.api_key: 
-        return None
-    app_url = get_app_url()
-    meta = pack_metadata(name, email, score, summary, full_json)
-    meta["lead_id"] = lead_id[:490]
-    
-    # Línea blindada contra rupturas de sintaxis (Un solo bloque compacto sin saltos internos)
-    sess = stripe.checkout.Session.create(payment_method_types=["card"], line_items=[{"price_data": {"currency": "mxn", "unit_amount": PRICE_MXN_CENTAVOS, "product_data": {"name": "Reporte CV Completo — Jobakis", "description": "Palabras clave, errores y 3 consejos ATS"}}, "quantity": 1}], mode="payment", metadata=meta, success_url=app_url+"?session_id={CHECKOUT_SESSION_ID}", cancel_url=app_url)
-    return sess.url
-
-
-# ─── Sistema de Enrutamiento (Routing) ────────────────────────────────────────
-q_session_id = st.query_params.get("session_id","")
-if q_session_id and "step" not in st.session_state:
-    try:
-        sess = stripe.checkout.Session.retrieve(q_session_id)
-        if sess.payment_status == "paid":
-            lead_data = unpack_metadata(dict(sess.metadata))
-            if lead_data:
-                _mark_paid_db(sess.metadata.get("lead_id",""))
-                st.session_state["step"] = "paid_result"
-                st.session_state["lead_data"] = lead_data
-    except Exception:
-        pass
-
-if "step" not in st.session_state:
-    st.session_state["step"] = "upload"
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# CONTROLADOR DE PASOS PRINCIPALES
-# ══════════════════════════════════════════════════════════════════════════════
-
-if st.session_state["step"] == "upload":
-    st.markdown("""
-    <div style="text-align:center;padding:.5rem 0 1.5rem 0;">
-      <div style="font-size:2.4rem;margin-bottom:.4rem;">🎯</div>
-      <h1 style="font-size:1.65rem;font-weight:800;color:#0D1B
+def create_checkout(lead_id, name, email, score, summary,
