@@ -25,17 +25,17 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-# Inyección de CSS Limpia y Segura (Evita ocultar el contenido principal por error)
+# CORRECCIÓN DE VISIBILIDAD: Oculta menús nativos pero asegura el renderizado del contenedor principal
 st.markdown("""
 <style>
-    /* Ocultar elementos nativos molestos sin romper la app */
-    [data-testid="stSidebar"] { display: none !important; }
+    /* 1. Ocultar la barra superior, el menú de hamburguesa y el pie de página nativo */
     #MainMenu { display: none !important; }
     footer { display: none !important; }
     header { display: none !important; }
     .stDeployButton { display: none !important; }
+    section[data-testid="stSidebar"] { display: none !important; }
     
-    /* Contenedor principal visible y bien formateado */
+    /* 2. Forzar que el contenedor principal sea visible siempre y no se rompa */
     .block-container { 
         padding-top: 2rem !important; 
         max-width: 680px !important; 
@@ -45,10 +45,10 @@ st.markdown("""
     
     :root { --jb-blue:#0A4DA1; --jb-orange:#F5622E; }
     
-    /* Estilos estéticos de la interfaz */
+    /* 3. Estilos de los componentes visuales personalizados */
     .jb-btn {
         display: inline-block;
-        background: linear-gradient(135deg,#F5622E 0%,#d94f24 100%);
+        background: linear-gradient(135deg, #F5622E 0%, #d94f24 100%);
         color: #fff !important; font-weight: 700; font-size: 1.05rem;
         padding: .85rem 2.2rem; border-radius: 10px;
         text-decoration: none !important;
@@ -58,15 +58,23 @@ st.markdown("""
         background: #F8FAFF; border: 2px dashed #C7D9F5;
         border-radius: 12px; padding: 1.4rem 1.6rem; margin: 1.2rem 0; text-align: center;
     }
-    .kw-missing { background:#FDECEA;color:#C0392B;padding:3px 10px;border-radius:20px;
-                  font-size:.82rem;display:inline-block;margin:3px;font-weight:600; }
-    .kw-found   { background:#E8F5E9;color:#1A8C3A;padding:3px 10px;border-radius:20px;
-                  font-size:.82rem;display:inline-block;margin:3px;font-weight:600; }
-    .tip-card   { background:#F8FAFF;border-left:4px solid #0A4DA1;border-radius:8px;
-                  padding:.9rem 1rem;margin-bottom:.7rem; }
-    .tip-verb   { background:#0A4DA1;color:#fff;font-size:.75rem;font-weight:700;
-                  padding:2px 8px;border-radius:6px;margin-right:8px; }
-    .score-label{ font-size:1rem;font-weight:700;color:#0D1B3E;text-align:center; }
+    .kw-missing { 
+        background: #FDECEA; color: #C0392B; padding: 3px 10px; border-radius: 20px;
+        font-size: .82rem; display: inline-block; margin: 3px; font-weight: 600; 
+    }
+    .kw-found { 
+        background: #E8F5E9; color: #1A8C3A; padding: 3px 10px; border-radius: 20px;
+        font-size: .82rem; display: inline-block; margin: 3px; font-weight: 600; 
+    }
+    .tip-card { 
+        background: #F8FAFF; border-left: 4px solid #0A4DA1; border-radius: 8px;
+        padding: .9rem 1rem; margin-bottom: .7rem; 
+    }
+    .tip-verb { 
+        background: #0A4DA1; color: #fff; font-size: .75rem; font-weight: 700;
+        padding: 2px 8px; border-radius: 6px; margin-right: 8px; 
+    }
+    .score-label { font-size: 1rem; font-weight: 700; color: #0D1B3E; text-align: center; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -208,5 +216,37 @@ _CHUNK = 490
 def pack_metadata(name, email, score, summary, full_json):
     js = json.dumps(full_json, ensure_ascii=False)
     chunks = [js[i:i+_CHUNK] for i in range(0, len(js), _CHUNK)][:15]
-    meta = {"name": name[:490], "email": email[:490], "score": str(score), "summary": summary[:490], "total_chunks": str(len(chunks))}
-    for i, c in enumerate(chunks):
+    meta = {
+        "name": name[:490], 
+        "email": email[:490], 
+        "score": str(score), 
+        "summary": summary[:490], 
+        "total_chunks": str(len(chunks))
+    }
+    for i, c in enumerate(chunks): 
+        meta[f"a{i}"] = c
+    return meta
+
+def unpack_metadata(meta):
+    try:
+        total = int(meta.get("total_chunks","0"))
+        js = "".join(meta.get(f"a{i}","") for i in range(total))
+        fj = json.loads(js)
+        return {
+            "name": meta.get("name",""),
+            "email": meta.get("email",""),
+            "score": int(meta.get("score","0")),
+            "summary": meta.get("summary",""),
+            "full_json": fj
+        }
+    except Exception:
+        return None
+
+def create_checkout(lead_id, name, email, score, summary, full_json):
+    if not stripe.api_key: 
+        return None
+    app_url = get_app_url()
+    meta = pack_metadata(name, email, score, summary, full_json)
+    meta["lead_id"] = lead_id[:490]
+    sess = stripe.checkout.Session.create(
+        payment
