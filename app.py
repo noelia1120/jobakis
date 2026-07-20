@@ -152,7 +152,12 @@ Analiza el siguiente CV. Devuelve SOLO un JSON puro (sin markdown):
 }}
 Score: 80-100=Excelente, 60-79=Bueno, 40-59=Regular, 0-39=Débil
 CV:\n{cv_text[:3500]}"""
+    
     resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
     raw = resp.text.strip()
-    if raw.startswith("```"):
+    
+    # Limpieza segura para extraer el bloque JSON sin conflictos de comillas invertidas
+    if "```json" in raw:
+        raw = raw.split("```json")[1].split("```")[0].strip()
+    elif "```" in raw:
         raw = raw.split("
